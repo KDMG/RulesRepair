@@ -5,23 +5,34 @@ import pandas as pd
 
 from analysis.core.compare_rulesrepair_cart_dominance import DEFAULT_TOL
 from analysis.rq1._common import (
-    infer_dataset, BASELINE_ALGORITHMS, DATASET_DISPLAY_NAMES, DATASET_COLUMN_ORDER,
+    infer_dataset, BASELINE_ALGORITHMS, TABLE_ALGORITHMS, DATASET_DISPLAY_NAMES, DATASET_COLUMN_ORDER,
     load_dom_cov_raw, collect_multi_algorithm_dominance,
 )
 
 
-def _dominance_pct(d_i_values):
+def _dominance_pct(d_i_values, d_rr_values=None):
     vals = pd.Series(d_i_values).dropna()
     n = len(vals)
     if n == 0:
-        return {"n_trials": 0, "dominance_pct": float("nan")}
-    return {"n_trials": n, "dominance_pct": float((vals > 0).mean() * 100.0)}
+        out = {"n_trials": 0, "dominance_pct": float("nan")}
+    else:
+        out = {"n_trials": n, "dominance_pct": float((vals > 0).mean() * 100.0)}
+    if d_rr_values is not None:
+        rr = pd.Series(d_rr_values).dropna()
+        out["rr_dominance_pct"] = float((rr > 0).mean() * 100.0) if len(rr) else float("nan")
+        out["rr_full_dominance_pct"] = float((rr >= 1.0 - 1e-12).mean() * 100.0) if len(rr) else float("nan")
+        out["rr_median_mine_dominated_pct"] = float(rr.median() * 100.0) if len(rr) else float("nan")
+    return out
+
+
+def _rr_values(group):
+    return group["d_rr_i"] if "d_rr_i" in group.columns else None
 
 
 def dominance_by_dataset(long_df):
     rows = []
     for (dataset, algorithm), group in long_df.groupby(["dataset", "algorithm"]):
-        rows.append({"dataset": dataset, "algorithm": algorithm, **_dominance_pct(group["d_i"])})
+        rows.append({"dataset": dataset, "algorithm": algorithm, **_dominance_pct(group["d_i"], _rr_values(group))})
     return pd.DataFrame(rows).sort_values(["dataset", "algorithm"]).reset_index(drop=True)
 
 
@@ -33,7 +44,7 @@ def dominance_by_decision_point_mutation(long_df):
         rows.append({
             "dataset": dataset, "algorithm": algorithm,
             "decision_point": decision_point, "operator": operator,
-            **_dominance_pct(group["d_i"]),
+            **_dominance_pct(group["d_i"], _rr_values(group)),
         })
     return pd.DataFrame(rows).sort_values(
         ["dataset", "algorithm", "decision_point", "operator"]
@@ -44,7 +55,7 @@ def dominance_by_mutation(long_df):
     with_op = long_df.dropna(subset=["operator"])
     rows = []
     for (dataset, algorithm, operator), group in with_op.groupby(["dataset", "algorithm", "operator"]):
-        rows.append({"dataset": dataset, "algorithm": algorithm, "operator": operator, **_dominance_pct(group["d_i"])})
+        rows.append({"dataset": dataset, "algorithm": algorithm, "operator": operator, **_dominance_pct(group["d_i"], _rr_values(group))})
     return pd.DataFrame(rows).sort_values(["dataset", "algorithm", "operator"]).reset_index(drop=True)
 
 
@@ -62,22 +73,25 @@ def load_by_dataset_files(csv_paths):
     return pd.concat(frames, ignore_index=True)
 
 
-def build_dominance_frequency_table(by_dataset_df):
+def build_dominance_frequency_table(by_dataset_df, column="dominance_pct"):
     present_datasets = set(by_dataset_df["dataset"].dropna().unique())
     ordered_datasets = [d for d in DATASET_COLUMN_ORDER if d in present_datasets]
     ordered_datasets += sorted(d for d in present_datasets if d not in DATASET_COLUMN_ORDER)
 
-    algo_displays = [a["display"] for a in BASELINE_ALGORITHMS]
+    algo_displays = [a["display"] for a in TABLE_ALGORITHMS]
     table = {}
     for algo in algo_displays:
         table[algo] = {}
         for dataset in ordered_datasets:
             rows = by_dataset_df[(by_dataset_df["dataset"] == dataset) & (by_dataset_df["algorithm"] == algo)]
-            table[algo][dataset] = float(rows.iloc[0]["dominance_pct"]) if not rows.empty else None
+            if rows.empty or column not in rows.columns or pd.isna(rows.iloc[0][column]):
+                table[algo][dataset] = None
+            else:
+                table[algo][dataset] = float(rows.iloc[0][column])
     return table, ordered_datasets
 
 
-def build_dominance_frequency_latex(table, ordered_datasets):
+def build_dominance_frequency_latex(table, ordered_datasets, caption=None, table_label="tab:dominance_frequency"):
     backslash = chr(92)
     row_end = backslash + backslash
     newline = chr(10)
@@ -97,7 +111,7 @@ def build_dominance_frequency_latex(table, ordered_datasets):
         lines.append("& " + backslash + "textit{" + label + "}" + suffix)
     lines.append(backslash + "midrule")
 
-    algo_displays = [a["display"] for a in BASELINE_ALGORITHMS]
+    algo_displays = [a["display"] for a in TABLE_ALGORITHMS]
     for algo in algo_displays:
         lines.append(algo)
         for i, dataset in enumerate(ordered_datasets):
@@ -109,13 +123,15 @@ def build_dominance_frequency_latex(table, ordered_datasets):
     lines.append(backslash + "bottomrule")
     lines.append(backslash + "end{tabular}%")
     lines.append("}")
-    caption = (
-        "Percentage of times in which " + backslash + "textsc{Mine} dominates at least one solution of the "
-        "Pareto front produced by " + backslash + "textsc{RulesRepair}. We do not report the percentage of "
-        "fronts entirely dominated by " + backslash + "textsc{Mine}, as it is always zero."
-    )
+    if caption is None:
+        caption = (
+            "Percentage of times in which " + backslash + "textsc{Mine} dominates at least one solution of the "
+            "Pareto front produced by " + backslash + "textsc{RulesRepair}. We do not report the percentage of "
+            "fronts entirely dominated by " + backslash + "textsc{Mine}, as it is always zero. "
+            "Row All merges the solutions of CART, C4.5 and REPTree in a single front for both approaches."
+        )
     lines.append(backslash + "caption{" + caption + "}")
-    lines.append(backslash + "label{tab:dominance_frequency}")
+    lines.append(backslash + "label{" + table_label + "}")
     lines.append(backslash + "end{table}")
     return newline.join(lines)
 
@@ -150,7 +166,7 @@ def main_dominance_summary(argv=None):
         table, ordered_datasets = build_dominance_frequency_table(by_dataset_df)
 
         rows = []
-        for algo in [a["display"] for a in BASELINE_ALGORITHMS]:
+        for algo in [a["display"] for a in TABLE_ALGORITHMS]:
             row = {"Mine": algo}
             for dataset in ordered_datasets:
                 val = table[algo][dataset]
@@ -165,6 +181,31 @@ def main_dominance_summary(argv=None):
 
         print("\ngenerated latex table\n")
         print(latex_text)
+
+        if "rr_dominance_pct" in by_dataset_df.columns:
+            rr_table, _ = build_dominance_frequency_table(by_dataset_df, column="rr_dominance_pct")
+            rr_csv = out_csv.with_name("rulesrepair_" + out_csv.name)
+            rr_tex = out_tex.with_name("rulesrepair_" + out_tex.name)
+            rr_rows = []
+            for algo in [a["display"] for a in TABLE_ALGORITHMS]:
+                row = {"Mine": algo}
+                for dataset in ordered_datasets:
+                    val = rr_table[algo][dataset]
+                    row[DATASET_DISPLAY_NAMES.get(dataset, dataset)] = f"{val:.2f}" if val is not None else "--"
+                rr_rows.append(row)
+            pd.DataFrame(rr_rows).to_csv(rr_csv, index=False)
+            backslash = chr(92)
+            rr_caption = (
+                "Percentage of times in which " + backslash + "textsc{RulesRepair} dominates at least one solution of "
+                "the Pareto front produced by " + backslash + "textsc{Mine}. "
+                "Row All merges the solutions of CART, C4.5 and REPTree in a single front for both approaches."
+            )
+            rr_latex = build_dominance_frequency_latex(
+                rr_table, ordered_datasets, caption=rr_caption, table_label="tab:dominance_frequency_rulesrepair")
+            rr_tex.write_text(rr_latex + chr(10))
+            print(f"Saved RulesRepair-dominates-Mine tables to {rr_csv} and {rr_tex}")
+            print("\ngenerated latex table (RulesRepair dominates Mine)\n")
+            print(rr_latex)
         return
 
     _datasets_hint = {infer_dataset(p) for p in args.csv_paths}

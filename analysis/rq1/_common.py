@@ -144,6 +144,11 @@ BASELINE_ALGORITHMS = [
 ]
 
 
+COMBINED_ALGORITHM = {"key": "all", "display": "All", "mining_algorithm": None}
+
+TABLE_ALGORITHMS = BASELINE_ALGORITHMS + [COMBINED_ALGORITHM]
+
+
 DOM_COV_RAW_COLUMNS = [
     "dataset", "seed", "decision_point", "trial_id", "operator", "algorithm",
     "front_size", "n_dominated", "d_i",
@@ -165,23 +170,49 @@ RULESREPAIR_OBJECTIVES = ["acc_new_test", "total_nodes", "sim_old_new_jaccard"]
 
 def _pareto_points(points, tol=DEFAULT_TOL):
     unique = np.unique(np.round(np.asarray(points, dtype=float), 9), axis=0)
+    acc, nodes, jac = unique[:, 0], unique[:, 1], unique[:, 2]
     keep = []
     for i, p in enumerate(unique):
-        dominated = False
-        for j, q in enumerate(unique):
-            if i != j and _dominates(q[0], q[1], q[2], p[0], p[1], p[2], tol):
-                dominated = True
-                break
-        if not dominated:
+        weakly_better = (acc >= p[0] - tol) & (nodes <= p[1] + tol) & (jac >= p[2] - tol)
+        strictly_better = (acc > p[0] + tol) | (nodes < p[1] - tol) | (jac > p[2] + tol)
+        if not np.any(weakly_better & strictly_better):
             keep.append(p)
     return np.array(keep)
+
+
+def _count_dominated(dominators, targets, tol=DEFAULT_TOL):
+    dominators = np.asarray(dominators, dtype=float)
+    acc, nodes, jac = dominators[:, 0], dominators[:, 1], dominators[:, 2]
+    count = 0
+    for t in targets:
+        weakly_better = (acc >= t[0] - tol) & (nodes <= t[1] + tol) & (jac >= t[2] - tol)
+        strictly_better = (acc > t[0] + tol) | (nodes < t[1] - tol) | (jac > t[2] + tol)
+        if np.any(weakly_better & strictly_better):
+            count += 1
+    return count
 
 
 def _expected_config_names(mining_algorithm):
     return [c["name"] for c in GROW_CONFIGS if c["algorithm"] == mining_algorithm]
 
 
-def iter_front_pairs(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL):
+def _front_pairs_from(results, mine_all, label, dataset, seed, decision_point, tol):
+    operators = results.groupby("trial_id")["operator"].first() if "operator" in results.columns else None
+    for trial_id, rr_group in results.groupby("trial_id"):
+        mine_group = mine_all[mine_all["trial_id"] == trial_id]
+        if mine_group.empty:
+            continue
+        yield {
+            "dataset": dataset, "seed": seed, "decision_point": decision_point,
+            "trial_id": trial_id,
+            "operator": operators[trial_id] if operators is not None else None,
+            "algorithm": label,
+            "rr_front": _pareto_points(rr_group[RULESREPAIR_OBJECTIVES].to_numpy(), tol),
+            "mine_front": _pareto_points(mine_group[SWEEP_OBJECTIVES].to_numpy(), tol),
+        }
+
+
+def iter_front_pairs(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL, combined=True):
     warned = set()
     for path, dataset, seed, _ in _expand_and_label_paths(csv_paths, quiet=True):
         decision_point = path.parents[1].name
@@ -191,6 +222,7 @@ def iter_front_pairs(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL)
             raise SystemExit(f"{path}: missing column(s) {missing} -- expected a baseline_sweep.csv file.")
         configs_dir = path.parent / "configs"
 
+        results_by_algo = {}
         for algo in algorithms:
             mining_algorithm = algo["mining_algorithm"]
             config_names = _expected_config_names(mining_algorithm)
@@ -207,35 +239,30 @@ def iter_front_pairs(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL)
             missing = [c for c in ["trial_id"] + RULESREPAIR_OBJECTIVES if c not in results.columns]
             if missing:
                 raise SystemExit(f"{configs_dir}: missing column(s) {missing} in results.csv.")
+            results_by_algo[algo["display"]] = results
 
             mine_all = sweep[sweep["algorithm"] == mining_algorithm]
-            operators = results.groupby("trial_id")["operator"].first() if "operator" in results.columns else None
-            for trial_id, rr_group in results.groupby("trial_id"):
-                mine_group = mine_all[mine_all["trial_id"] == trial_id]
-                if mine_group.empty:
-                    continue
-                yield {
-                    "dataset": dataset, "seed": seed, "decision_point": decision_point,
-                    "trial_id": trial_id,
-                    "operator": operators[trial_id] if operators is not None else None,
-                    "algorithm": algo["display"],
-                    "rr_front": _pareto_points(rr_group[RULESREPAIR_OBJECTIVES].to_numpy(), tol),
-                    "mine_front": _pareto_points(mine_group[SWEEP_OBJECTIVES].to_numpy(), tol),
-                }
+            yield from _front_pairs_from(results, mine_all, algo["display"], dataset, seed, decision_point, tol)
+
+        if combined and algorithms and len(results_by_algo) == len(algorithms):
+            all_results = pd.concat(list(results_by_algo.values()), ignore_index=True)
+            mine_all = sweep[sweep["algorithm"].isin([a["mining_algorithm"] for a in algorithms])]
+            yield from _front_pairs_from(
+                all_results, mine_all, COMBINED_ALGORITHM["display"], dataset, seed, decision_point, tol
+            )
 
 
 def collect_multi_algorithm_dominance(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL):
     rows = []
     for pair in iter_front_pairs(csv_paths, algorithms, tol):
         rr_front, mine_front = pair["rr_front"], pair["mine_front"]
-        n_dominated = sum(
-            1 for r in rr_front
-            if any(_dominates(m[0], m[1], m[2], r[0], r[1], r[2], tol) for m in mine_front)
-        )
+        n_dominated = _count_dominated(mine_front, rr_front, tol)
+        n_mine_dominated = _count_dominated(rr_front, mine_front, tol)
         rows.append({
             "dataset": pair["dataset"], "seed": pair["seed"], "decision_point": pair["decision_point"],
             "trial_id": pair["trial_id"], "operator": pair["operator"], "algorithm": pair["algorithm"],
             "front_size": len(rr_front), "mine_front_size": len(mine_front),
             "n_dominated": n_dominated, "d_i": n_dominated / len(rr_front),
+            "n_mine_dominated": n_mine_dominated, "d_rr_i": n_mine_dominated / len(mine_front),
         })
     return pd.DataFrame(rows)

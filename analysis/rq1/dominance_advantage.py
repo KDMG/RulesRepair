@@ -6,7 +6,7 @@ import pandas as pd
 from analysis.core.compare_rulesrepair_cart_dominance import DEFAULT_TOL, DEFAULT_MAX_DEPTH, _dominates
 from analysis.rq1._common import (
     infer_dataset, iter_front_pairs, _load_merge_csvs,
-    DATASET_DISPLAY_NAMES, DATASET_COLUMN_ORDER, BASELINE_ALGORITHMS,
+    DATASET_DISPLAY_NAMES, DATASET_COLUMN_ORDER, BASELINE_ALGORITHMS, TABLE_ALGORITHMS,
 )
 
 
@@ -178,7 +178,7 @@ def build_dominance_magnitude_table(by_dataset_df, extra_datasets=None):
     ordered_datasets = [d for d in DATASET_COLUMN_ORDER if d in present_datasets]
     ordered_datasets += sorted(d for d in present_datasets if d not in DATASET_COLUMN_ORDER)
 
-    algo_displays = [a["display"] for a in BASELINE_ALGORITHMS]
+    algo_displays = [a["display"] for a in TABLE_ALGORITHMS]
     table = {}
     for algo in algo_displays:
         table[algo] = {}
@@ -217,7 +217,7 @@ def build_dominance_magnitude_latex(table, ordered_datasets):
         lines.append("& " + backslash + "textit{" + label + "}" + suffix)
     lines.append(backslash + "midrule")
 
-    algo_displays = [a["display"] for a in BASELINE_ALGORITHMS]
+    algo_displays = [a["display"] for a in TABLE_ALGORITHMS]
     for ai, algo in enumerate(algo_displays):
         if ai > 0:
             lines.append(backslash + "midrule")
@@ -276,7 +276,7 @@ def main_dominance_advantage(argv=None):
         table, ordered_datasets = build_dominance_magnitude_table(by_dataset_df, extra_datasets=path_datasets)
 
         rows = []
-        for algo in [a["display"] for a in BASELINE_ALGORITHMS]:
+        for algo in [a["display"] for a in TABLE_ALGORITHMS]:
             for metric_key in METRIC_KEYS:
                 row = {"Mine": algo, "Gap": METRIC_SUBSCRIPTS[metric_key]}
                 for dataset in ordered_datasets:
