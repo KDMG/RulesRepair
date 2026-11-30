@@ -5,7 +5,7 @@ import pandas as pd
 
 from analysis.core.compare_rulesrepair_cart_dominance import _holm_bonferroni
 from analysis.core.validation import ValidationReport
-from analysis.rq2.statistical.rq_table import DATASET_DISPLAY, unified_results_to_latex_by_dataset
+from analysis.rq2.statistical.rq_table import DATASET_DISPLAY, DATASET_ORDER, unified_results_to_latex_by_dataset
 
 
 HOLM_REQUIRED_COLUMNS = ["dataset", "view", "baseline", "rq12_not_applicable", "wilcoxon_p", "p_holm"]
@@ -108,6 +108,10 @@ def main_holm_table(argv=None):
     corrected = apply_cross_baseline_holm(df, args.alpha, report)
 
     ok = report.print_report()
+
+    dataset_rank = {d: i for i, d in enumerate(DATASET_ORDER)}
+    corrected = corrected.assign(_rank=corrected["dataset"].map(lambda d: dataset_rank.get(d, len(dataset_rank)))) \
+        .sort_values("_rank", kind="stable").drop(columns="_rank").reset_index(drop=True)
 
     csv_out = out_dir / "rq_unified_trial_level_by_dataset_holm_corrected.csv"
     corrected.to_csv(csv_out, index=False)

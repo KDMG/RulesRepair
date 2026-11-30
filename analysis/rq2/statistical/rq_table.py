@@ -257,6 +257,17 @@ DATASET_DISPLAY = {
 }
 
 
+DATASET_ORDER = [
+    "sepsis", "production", "hospital_billing", "road_traffic", "prepaid_travel_costs", "international_declarations",
+]
+
+
+def _grouped_in_dataset_order(df):
+    present = list(dict.fromkeys(df["dataset"]))
+    ordered = [d for d in DATASET_ORDER if d in present] + sorted(d for d in present if d not in DATASET_ORDER)
+    return [(d, df[df["dataset"] == d]) for d in ordered]
+
+
 def _dataset_display(dataset):
     return DATASET_DISPLAY.get(dataset, dataset.replace("_", " ").title())
 
@@ -304,7 +315,7 @@ def unified_results_to_latex(df, alpha=0.05,
     lines.append(f"Dataset & D.p. & Baseline & {header_cols} \\\\")
     lines.append("\\midrule")
 
-    for dataset, dataset_group in df.groupby("dataset", sort=False):
+    for dataset, dataset_group in _grouped_in_dataset_order(df):
         dp_labels = list(dict.fromkeys(dataset_group["decision_point"]))
         first_dp_group = dataset_group[dataset_group["decision_point"] == dp_labels[0]]
         n_baselines = len(list(dict.fromkeys(first_dp_group["baseline"])))
@@ -370,7 +381,7 @@ def unified_results_to_latex_by_dataset(df, alpha=0.05, caption=None, label="tab
     lines.append(f"Dataset & Comparison & {header_cols} \\\\")
     lines.append("\\midrule")
 
-    for dataset, dataset_group in df.groupby("dataset", sort=False):
+    for dataset, dataset_group in _grouped_in_dataset_order(df):
         baseline_labels = list(dict.fromkeys(dataset_group["baseline"]))
         n_baselines = len(baseline_labels)
 
