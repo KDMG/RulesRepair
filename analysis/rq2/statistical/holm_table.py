@@ -8,6 +8,9 @@ from analysis.core.validation import ValidationReport
 from analysis.rq2.statistical.rq_table import DATASET_DISPLAY, DATASET_ORDER, unified_results_to_latex_by_dataset
 
 
+POOLED_BASELINE = "All"
+
+
 HOLM_REQUIRED_COLUMNS = ["dataset", "view", "baseline", "rq12_not_applicable", "wilcoxon_p", "p_holm"]
 
 
@@ -49,6 +52,7 @@ def apply_cross_baseline_holm(df, alpha, report):
     for (dataset, view), idx in df.groupby(["dataset", "view"]).groups.items():
         n_groups += 1
         sub = df.loc[idx]
+        sub = sub[sub["baseline"] != POOLED_BASELINE]
         testable_mask = sub["wilcoxon_p"].notna()
         n_baselines_present = len(sub)
         n_testable = int(testable_mask.sum())

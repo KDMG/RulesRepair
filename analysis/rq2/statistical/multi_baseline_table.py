@@ -46,6 +46,7 @@ DEFAULT_MULTI_BASELINES = [
     {"label": "CART", "mining_algorithm": "cart"},
     {"label": "J48", "mining_algorithm": "j48"},
     {"label": "REPTree", "mining_algorithm": "reptree"},
+    {"label": "All", "mining_algorithm": "all"},
 ]
 
 

@@ -134,7 +134,11 @@ def _normalized_front(df, columns, nodes_min_b, nodes_max_b, tol):
 def _load_all_trial_front_pairs(sweep_path, mining_algorithm, max_depth, nodes_min, tol):
     sweep_path = Path(sweep_path)
     configs_dir = sweep_path.parent / "configs"
-    config_names = [c["name"] for c in GROW_CONFIGS if c["algorithm"] == mining_algorithm]
+    if mining_algorithm == "all":
+        algorithms = list(dict.fromkeys(c["algorithm"] for c in GROW_CONFIGS))
+    else:
+        algorithms = [mining_algorithm]
+    config_names = [c["name"] for c in GROW_CONFIGS if c["algorithm"] in algorithms]
     absent = [n for n in config_names if not (configs_dir / n / "results.csv").exists()]
     if absent:
         print(f"  Warning: {sweep_path.parent}: missing RulesRepair results for {absent}, skipping.")
@@ -144,7 +148,7 @@ def _load_all_trial_front_pairs(sweep_path, mining_algorithm, max_depth, nodes_m
     missing = [c for c in ["trial_id", "algorithm"] + SWEEP_OBJECTIVES if c not in sweep.columns]
     if missing:
         raise ValueError(f"{sweep_path}: missing column(s) {missing} -- expected a baseline_sweep.csv file.")
-    sweep = sweep[sweep["algorithm"] == mining_algorithm]
+    sweep = sweep[sweep["algorithm"].isin(algorithms)]
     results = pd.concat([pd.read_csv(configs_dir / n / "results.csv") for n in config_names], ignore_index=True)
     missing = [c for c in ["trial_id"] + RULESREPAIR_OBJECTIVES if c not in results.columns]
     if missing:
