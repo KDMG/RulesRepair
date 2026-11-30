@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from analysis.core.compare_rulesrepair_cart_dominance import DEFAULT_TOL, DEFAULT_MAX_DEPTH, _dominates
@@ -29,29 +30,35 @@ RAW_COLUMNS = [
 ]
 
 
+def _mine_dominating_rows(pair, tol, n_max_nodes):
+    rows = []
+    for m_id, (m_acc, m_nodes, m_jaccard) in enumerate(pair["mine_front"]):
+        m_simplicity = 1.0 - m_nodes / n_max_nodes
+        for r_id, (r_acc, r_nodes, r_jaccard) in enumerate(pair["rr_front"]):
+            if not _dominates(m_acc, m_nodes, m_jaccard, r_acc, r_nodes, r_jaccard, tol):
+                continue
+            r_simplicity = 1.0 - r_nodes / n_max_nodes
+            rows.append({
+                "dataset": pair["dataset"], "mine_algorithm": pair["algorithm"],
+                "trial_id": pair["trial_id"], "seed": pair["seed"],
+                "decision_point": pair["decision_point"], "mutation_type": pair["operator"],
+                "mine_solution_id": m_id, "repair_solution_id": r_id,
+                "mine_accuracy": m_acc, "repair_accuracy": r_acc,
+                "delta_accuracy": m_acc - r_acc,
+                "mine_similarity": m_jaccard, "repair_similarity": r_jaccard,
+                "delta_similarity": m_jaccard - r_jaccard,
+                "mine_total_nodes": m_nodes, "repair_total_nodes": r_nodes,
+                "mine_simplicity": m_simplicity, "repair_simplicity": r_simplicity,
+                "delta_simplicity": m_simplicity - r_simplicity,
+            })
+    return rows
+
+
 def collect_dominated_solution_deltas(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL,
                                        n_max_nodes=N_MAX_NODES):
     rows = []
     for pair in iter_front_pairs(csv_paths, algorithms, tol):
-        for m_id, (m_acc, m_nodes, m_jaccard) in enumerate(pair["mine_front"]):
-            m_simplicity = 1.0 - m_nodes / n_max_nodes
-            for r_id, (r_acc, r_nodes, r_jaccard) in enumerate(pair["rr_front"]):
-                if not _dominates(m_acc, m_nodes, m_jaccard, r_acc, r_nodes, r_jaccard, tol):
-                    continue
-                r_simplicity = 1.0 - r_nodes / n_max_nodes
-                rows.append({
-                    "dataset": pair["dataset"], "mine_algorithm": pair["algorithm"],
-                    "trial_id": pair["trial_id"], "seed": pair["seed"],
-                    "decision_point": pair["decision_point"], "mutation_type": pair["operator"],
-                    "mine_solution_id": m_id, "repair_solution_id": r_id,
-                    "mine_accuracy": m_acc, "repair_accuracy": r_acc,
-                    "delta_accuracy": m_acc - r_acc,
-                    "mine_similarity": m_jaccard, "repair_similarity": r_jaccard,
-                    "delta_similarity": m_jaccard - r_jaccard,
-                    "mine_total_nodes": m_nodes, "repair_total_nodes": r_nodes,
-                    "mine_simplicity": m_simplicity, "repair_simplicity": r_simplicity,
-                    "delta_simplicity": m_simplicity - r_simplicity,
-                })
+        rows.extend(_mine_dominating_rows(pair, tol, n_max_nodes))
     return pd.DataFrame(rows, columns=RAW_COLUMNS)
 
 
@@ -60,6 +67,40 @@ PER_TRIAL_COLUMNS = [
     "n_dominated",
     "median_delta_accuracy", "median_delta_similarity", "median_delta_simplicity",
 ]
+
+
+def _rr_dominating_row(pair, tol, n_max_nodes):
+    rr_front = np.asarray(pair["rr_front"], dtype=float)
+    mine_front = np.asarray(pair["mine_front"], dtype=float)
+    r_acc, r_nodes, r_jac = (rr_front[:, i][:, None] for i in range(3))
+    m_acc, m_nodes, m_jac = (mine_front[:, i][None, :] for i in range(3))
+    weakly_better = (r_acc >= m_acc - tol) & (r_nodes <= m_nodes + tol) & (r_jac >= m_jac - tol)
+    strictly_better = (r_acc > m_acc + tol) | (r_nodes < m_nodes - tol) | (r_jac > m_jac + tol)
+    dominates = weakly_better & strictly_better
+    if not dominates.any():
+        return None
+    delta_accuracy = (r_acc - m_acc)[dominates]
+    delta_similarity = (r_jac - m_jac)[dominates]
+    delta_simplicity = ((m_nodes - r_nodes) / n_max_nodes)[dominates]
+    return {
+        "dataset": pair["dataset"], "mine_algorithm": pair["algorithm"],
+        "trial_id": pair["trial_id"], "seed": pair["seed"],
+        "decision_point": pair["decision_point"], "mutation_type": pair["operator"],
+        "n_dominated": int(dominates.sum()),
+        "median_delta_accuracy": float(np.median(delta_accuracy)),
+        "median_delta_similarity": float(np.median(delta_similarity)),
+        "median_delta_simplicity": float(np.median(delta_simplicity)),
+    }
+
+
+def collect_advantages(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL, n_max_nodes=N_MAX_NODES):
+    mine_rows, rr_rows = [], []
+    for pair in iter_front_pairs(csv_paths, algorithms, tol):
+        mine_rows.extend(_mine_dominating_rows(pair, tol, n_max_nodes))
+        rr_row = _rr_dominating_row(pair, tol, n_max_nodes)
+        if rr_row is not None:
+            rr_rows.append(rr_row)
+    return pd.DataFrame(mine_rows, columns=RAW_COLUMNS), pd.DataFrame(rr_rows, columns=PER_TRIAL_COLUMNS)
 
 
 def build_dominated_deltas_per_trial(raw_df):
@@ -197,7 +238,7 @@ def build_dominance_magnitude_table(by_dataset_df, extra_datasets=None):
     return table, ordered_datasets
 
 
-def build_dominance_magnitude_latex(table, ordered_datasets):
+def build_dominance_magnitude_latex(table, ordered_datasets, caption=None, table_label="tab:dominance_magnitude"):
     backslash = chr(92)
     row_end = backslash + backslash
     newline = chr(10)
@@ -233,14 +274,15 @@ def build_dominance_magnitude_latex(table, ordered_datasets):
     lines.append(backslash + "bottomrule")
     lines.append(backslash + "end{tabular}%")
     lines.append("}")
-    caption = (
-        "Gaps in accuracy ($" + backslash + "Delta_{fit}$), simplicity ($" + backslash + "Delta_{simp}$), "
-        "and similarity ($" + backslash + "Delta_{simi}$) for " + backslash + "textsc{RulesRepair} solutions "
-        "dominated by " + backslash + "textsc{Mine} (Table " + backslash + "ref{tab:dominance_frequency}). "
-        "-- indicates no trial in which Mine dominated RulesRepair."
-    )
+    if caption is None:
+        caption = (
+            "Gaps in accuracy ($" + backslash + "Delta_{fit}$), simplicity ($" + backslash + "Delta_{simp}$), "
+            "and similarity ($" + backslash + "Delta_{simi}$) for " + backslash + "textsc{RulesRepair} solutions "
+            "dominated by " + backslash + "textsc{Mine} (Table " + backslash + "ref{tab:dominance_frequency}). "
+            "-- indicates no trial in which Mine dominated RulesRepair."
+        )
     lines.append(backslash + "caption{" + caption + "}")
-    lines.append(backslash + "label{tab:dominance_magnitude}")
+    lines.append(backslash + "label{" + table_label + "}")
     lines.append(backslash + "end{table}")
     return newline.join(lines)
 
@@ -294,6 +336,38 @@ def main_dominance_advantage(argv=None):
 
         print("\ngenerated latex table\n")
         print(latex_text)
+
+        rr_paths = [Path(p).with_name("rr_" + Path(p).name) for p in args.csv_paths]
+        rr_existing = [p for p in rr_paths if p.exists()]
+        if rr_existing:
+            rr_by_dataset_df, _ = load_by_dataset_files(rr_existing)
+            rr_table, rr_ordered_datasets = build_dominance_magnitude_table(rr_by_dataset_df, extra_datasets=path_datasets)
+            rr_rows = []
+            for algo in [a["display"] for a in TABLE_ALGORITHMS]:
+                for metric_key in METRIC_KEYS:
+                    row = {"Mine": algo, "Gap": METRIC_SUBSCRIPTS[metric_key]}
+                    for dataset in rr_ordered_datasets:
+                        cell = rr_table[algo][metric_key][dataset]
+                        row[DATASET_DISPLAY_NAMES.get(dataset, dataset)] = (
+                            f"{cell[0]:.2f} [{cell[1]:.2f}, {cell[2]:.2f}]" if cell is not None else "--"
+                        )
+                    rr_rows.append(row)
+            rr_csv = out_csv.with_name("rr_" + out_csv.name)
+            rr_tex = out_tex.with_name("rr_" + out_tex.name)
+            pd.DataFrame(rr_rows).to_csv(rr_csv, index=False)
+            backslash = chr(92)
+            rr_caption = (
+                "Gaps in accuracy ($" + backslash + "Delta_{fit}$), simplicity ($" + backslash + "Delta_{simp}$), "
+                "and similarity ($" + backslash + "Delta_{simi}$) for " + backslash + "textsc{Mine} solutions "
+                "dominated by " + backslash + "textsc{RulesRepair} (Table " + backslash + "ref{tab:dominance_frequency_rulesrepair}). "
+                "-- indicates no trial in which RulesRepair dominated Mine."
+            )
+            rr_latex = build_dominance_magnitude_latex(
+                rr_table, rr_ordered_datasets, caption=rr_caption, table_label="tab:dominance_magnitude_rulesrepair")
+            rr_tex.write_text(rr_latex + chr(10))
+            print(f"Saved RulesRepair-dominates-Mine gap tables to {rr_csv} and {rr_tex}")
+            print("\ngenerated latex table (RulesRepair dominates Mine)\n")
+            print(rr_latex)
         return
 
     _datasets_hint = {infer_dataset(p) for p in args.csv_paths}
@@ -314,12 +388,13 @@ def main_dominance_advantage(argv=None):
 
     n_max_nodes = 2 ** (args.max_depth + 1) - 1
 
+    rr_per_trial_df = None
     if args.merge:
         print(f"Merging {len(args.merge)} -per-trial-out file(s) (-merge)...")
         per_trial_df = load_per_trial(args.merge)
     else:
         print(f"Reading {len(args.csv_paths)} file(s)...")
-        raw_df = collect_dominated_solution_deltas(args.csv_paths, tol=args.tol, n_max_nodes=n_max_nodes)
+        raw_df, rr_per_trial_df = collect_advantages(args.csv_paths, tol=args.tol, n_max_nodes=n_max_nodes)
         per_trial_df = build_dominated_deltas_per_trial(raw_df)
 
     print(f"{len(per_trial_df)} trial x algorithm combination(s) with >=1 dominated solution.")
@@ -349,6 +424,29 @@ def main_dominance_advantage(argv=None):
     print(by_mut_df.to_string(index=False) if not by_mut_df.empty else "(no operator column found, skipped)")
     by_mut_df.to_csv(args.by_mutation_out, index=False)
     print(f"Saved {args.by_mutation_out}")
+
+    if rr_per_trial_df is not None:
+        def _rr_path(path):
+            path = Path(path)
+            return path.with_name("rr_" + path.name)
+
+        print(f"\n{len(rr_per_trial_df)} trial x algorithm combination(s) with >=1 Mine solution dominated by RulesRepair.")
+        rr_per_trial_df.to_csv(_rr_path(args.per_trial_out), index=False)
+        print(f"Saved {_rr_path(args.per_trial_out)}")
+
+        rr_by_dataset_df = advantage_by_dataset(rr_per_trial_df)
+        print("\nRulesRepair-dominates-Mine: delta accuracy/similarity/simplicity (median [q1, q3]) by dataset x algorithm")
+        print(rr_by_dataset_df.to_string(index=False))
+        rr_by_dataset_df.to_csv(_rr_path(args.by_dataset_out), index=False)
+        print(f"Saved {_rr_path(args.by_dataset_out)}")
+
+        rr_by_dp_mut_df = advantage_by_decision_point_mutation(rr_per_trial_df)
+        rr_by_dp_mut_df.to_csv(_rr_path(args.by_dp_mutation_out), index=False)
+        print(f"Saved {_rr_path(args.by_dp_mutation_out)}")
+
+        rr_by_mut_df = advantage_by_mutation(rr_per_trial_df)
+        rr_by_mut_df.to_csv(_rr_path(args.by_mutation_out), index=False)
+        print(f"Saved {_rr_path(args.by_mutation_out)}")
 
 
 if __name__ == "__main__":
