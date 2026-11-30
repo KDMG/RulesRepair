@@ -6,12 +6,14 @@ import sys
 from analysis.rq1.multi_baseline import main_multi_baseline
 from analysis.rq1.dominance_summary import main_dominance_summary
 from analysis.rq1.dominance_advantage import main_dominance_advantage
+from analysis.rq1.figures import main_figures
 
 
 COMMANDS = {
     "multi-baseline": main_multi_baseline,
     "dominance-summary": main_dominance_summary,
     "dominance-advantage": main_dominance_advantage,
+    "figures": main_figures,
 }
 
 
