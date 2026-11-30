@@ -268,9 +268,22 @@ def iter_front_pairs(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL,
             )
 
 
-def collect_multi_algorithm_dominance(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL):
+FRONT_COLUMNS = ["dataset", "seed", "decision_point", "trial_id", "operator", "algorithm", "approach",
+                 "acc_test", "total_nodes", "jaccard"]
+
+
+def _front_rows(pair):
+    base = (pair["dataset"], pair["seed"], pair["decision_point"], pair["trial_id"], pair["operator"], pair["algorithm"])
+    for approach, front in (("RulesRepair", pair["rr_front"]), ("Mine", pair["mine_front"])):
+        for acc, nodes, jac in front:
+            yield (*base, approach, float(acc), float(nodes), float(jac))
+
+
+def collect_multi_algorithm_dominance(csv_paths, algorithms=BASELINE_ALGORITHMS, tol=DEFAULT_TOL, fronts_out=None):
     rows = []
     for pair in iter_front_pairs(csv_paths, algorithms, tol):
+        if fronts_out is not None:
+            fronts_out.extend(_front_rows(pair))
         rr_front, mine_front = pair["rr_front"], pair["mine_front"]
         n_dominated = _count_dominated(mine_front, rr_front, tol)
         n_mine_dominated = _count_dominated(rr_front, mine_front, tol)

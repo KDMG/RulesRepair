@@ -6,7 +6,7 @@ import pandas as pd
 from analysis.core.compare_rulesrepair_cart_dominance import DEFAULT_TOL
 from analysis.rq1._common import (
     infer_dataset, BASELINE_ALGORITHMS, TABLE_ALGORITHMS, DATASET_DISPLAY_NAMES, DATASET_COLUMN_ORDER,
-    load_dom_cov_raw, collect_multi_algorithm_dominance,
+    load_dom_cov_raw, collect_multi_algorithm_dominance, FRONT_COLUMNS,
 )
 
 
@@ -229,7 +229,9 @@ def main_dominance_summary(argv=None):
         multi_algo_df = load_dom_cov_raw(args.dom_cov_merge)
     else:
         print(f"Reading {len(args.csv_paths)} file(s)...")
-        multi_algo_df = collect_multi_algorithm_dominance(args.csv_paths, algorithms=BASELINE_ALGORITHMS, tol=args.tol)
+        front_rows = []
+        multi_algo_df = collect_multi_algorithm_dominance(
+            args.csv_paths, algorithms=BASELINE_ALGORITHMS, tol=args.tol, fronts_out=front_rows)
 
     if multi_algo_df.empty:
         raise SystemExit(
@@ -246,6 +248,11 @@ def main_dominance_summary(argv=None):
 
     multi_algo_df.to_csv(args.dom_cov_raw_out, index=False)
     print(f"Saved raw per-trial-per-algorithm values to {args.dom_cov_raw_out}")
+
+    if not args.dom_cov_merge:
+        fronts_path = Path(args.dom_cov_raw_out).with_name("fronts.csv")
+        pd.DataFrame(front_rows, columns=FRONT_COLUMNS).to_csv(fronts_path, index=False)
+        print(f"Saved Pareto front points to {fronts_path}")
 
     by_dataset_df = dominance_by_dataset(multi_algo_df)
     print("\ndominance (%) by dataset x algorithm")
