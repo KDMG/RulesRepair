@@ -8,22 +8,31 @@ import numpy as np
 
 from analysis.rq1.figures import load_dom_cov_raw, classify_trials, _ordered_datasets, _dataset_label
 
-ORDER = ["rr_only", "both", "mine_only", "neither", "equal"]
+ORDER = ["rr_only", "both", "mine_only", "mine_in_rr", "rr_in_mine", "neither", "equal"]
 LABELS = {
     "rr_only": "Only RulesRepair dominates",
     "both": "Both dominate",
     "mine_only": "Only Mine dominates",
-    "neither": "Neither dominates (different fronts)",
+    "mine_in_rr": "Mine front \u2282 RulesRepair front",
+    "rr_in_mine": "RulesRepair front \u2282 Mine front",
+    "neither": "Neither dominates (other)",
     "equal": "Identical fronts",
 }
-COLORS = {"rr_only": "#4C9F70", "both": "#F2C14E", "mine_only": "#D1495B", "neither": "#BFBFBF", "equal": "#7F7F7F"}
+COLORS = {"rr_only": "#4C9F70", "both": "#F2C14E", "mine_only": "#D1495B", "mine_in_rr": "#9ECAE1", "rr_in_mine": "#FDAE6B", "neither": "#D9D9D9", "equal": "#7F7F7F"}
 
 
 def split_equal(df):
-    if "fronts_identical" not in df.columns:
-        raise SystemExit("dom_cov_raw.csv has no fronts_identical column: rerun dominance-summary with the current code.")
+    needed = ["fronts_identical", "n_mine_in_rr", "n_rr_in_mine"]
+    if any(c not in df.columns for c in needed):
+        raise SystemExit("dom_cov_raw.csv is missing " + ", ".join(needed) + ": rerun dominance-summary with the current code.")
     category = df["category"].copy()
-    category[(category == "neither") & df["fronts_identical"].astype(bool)] = "equal"
+    neither = category == "neither"
+    identical = df["fronts_identical"].astype(bool)
+    mine_in_rr = df["n_mine_in_rr"] == df["mine_front_size"]
+    rr_in_mine = df["n_rr_in_mine"] == df["front_size"]
+    category[neither & identical] = "equal"
+    category[neither & ~identical & mine_in_rr] = "mine_in_rr"
+    category[neither & ~identical & ~mine_in_rr & rr_in_mine] = "rr_in_mine"
     return df.assign(category=category)
 
 
@@ -80,7 +89,7 @@ def main():
         pct = percentages(df, alg)
         fig, ax = plt.subplots(figsize=(9, 0.6 * len(datasets) + 1.5))
         draw(ax, pct, datasets, args.partial)
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=3, frameon=False, fontsize=10)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, frameon=False, fontsize=10)
         save(fig, out, name)
 
 

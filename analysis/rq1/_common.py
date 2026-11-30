@@ -201,6 +201,13 @@ def _fronts_identical(front_a, front_b, tol=DEFAULT_TOL):
     return bool(close.any(axis=1).all() and close.any(axis=0).all())
 
 
+def _count_matched(front_a, front_b, tol=DEFAULT_TOL):
+    a = np.asarray(front_a, dtype=float)
+    b = np.asarray(front_b, dtype=float)
+    close = np.all(np.abs(a[:, None, :] - b[None, :, :]) <= tol, axis=2)
+    return int(close.any(axis=1).sum())
+
+
 def _expected_config_names(mining_algorithm):
     return [c["name"] for c in GROW_CONFIGS if c["algorithm"] == mining_algorithm]
 
@@ -274,5 +281,7 @@ def collect_multi_algorithm_dominance(csv_paths, algorithms=BASELINE_ALGORITHMS,
             "n_dominated": n_dominated, "d_i": n_dominated / len(rr_front),
             "n_mine_dominated": n_mine_dominated, "d_rr_i": n_mine_dominated / len(mine_front),
             "fronts_identical": _fronts_identical(rr_front, mine_front, tol),
+            "n_mine_in_rr": _count_matched(mine_front, rr_front, tol),
+            "n_rr_in_mine": _count_matched(rr_front, mine_front, tol),
         })
     return pd.DataFrame(rows)
