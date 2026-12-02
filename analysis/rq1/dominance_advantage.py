@@ -287,6 +287,49 @@ def build_dominance_magnitude_latex(table, ordered_datasets, caption=None, table
     return newline.join(lines)
 
 
+def build_dominance_magnitude_latex_all_only(table, ordered_datasets, caption=None,
+                                              table_label="tab:dominance_magnitude_all", algo="All"):
+    backslash = chr(92)
+    row_end = backslash + backslash
+    newline = chr(10)
+    dataset_labels = [DATASET_DISPLAY_NAMES.get(d, d) for d in ordered_datasets]
+    col_spec = "l" + "c" * len(ordered_datasets)
+
+    lines = []
+    lines.append(backslash + "begin{table}[tb]")
+    lines.append(backslash + "centering")
+    lines.append(backslash + "normalsize")
+    lines.append(backslash + "resizebox{" + backslash + "textwidth}{!}{%")
+    lines.append(backslash + "begin{tabular}{" + col_spec + "}")
+    lines.append(backslash + "toprule")
+    lines.append("Gap")
+    for i, label in enumerate(dataset_labels):
+        suffix = " " + row_end if i == len(dataset_labels) - 1 else ""
+        lines.append("& " + backslash + "textit{" + label + "}" + suffix)
+    lines.append(backslash + "midrule")
+    for metric_key in METRIC_KEYS:
+        subscript = METRIC_SUBSCRIPTS[metric_key]
+        cells = []
+        for dataset in ordered_datasets:
+            cell = table[algo][metric_key][dataset]
+            cells.append(f"{cell[0]:.2f} [{cell[1]:.2f}, {cell[2]:.2f}]" if cell is not None else "--")
+        lines.append("$" + backslash + "Delta_{" + subscript + "}$ & " + " & ".join(cells) + " " + row_end)
+    lines.append(backslash + "bottomrule")
+    lines.append(backslash + "end{tabular}%")
+    lines.append("}")
+    if caption is None:
+        caption = (
+            "Gaps in accuracy ($" + backslash + "Delta_{fit}$), simplicity ($" + backslash + "Delta_{simp}$), "
+            "and similarity ($" + backslash + "Delta_{simi}$) for " + backslash + "textsc{RulesRepair} solutions "
+            "dominated by " + backslash + "textsc{Mine}, pooling all mining algorithms (Table " + backslash +
+            "ref{tab:dominance_frequency}). -- indicates no trial in which Mine dominated RulesRepair."
+        )
+    lines.append(backslash + "caption{" + caption + "}")
+    lines.append(backslash + "label{" + table_label + "}")
+    lines.append(backslash + "end{table}")
+    return newline.join(lines)
+
+
 def main_dominance_advantage(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv_paths", nargs="+")
@@ -334,6 +377,11 @@ def main_dominance_advantage(argv=None):
         out_tex.write_text(latex_text + chr(10))
         print(f"Saved combined LaTeX table to {out_tex}")
 
+        all_tex = out_tex.with_name(out_tex.stem + "_all" + out_tex.suffix)
+        all_latex = build_dominance_magnitude_latex_all_only(table, ordered_datasets)
+        all_tex.write_text(all_latex + chr(10))
+        print(f"Saved All-only LaTeX table to {all_tex}")
+
         print("\ngenerated latex table\n")
         print(latex_text)
 
@@ -365,6 +413,19 @@ def main_dominance_advantage(argv=None):
             rr_latex = build_dominance_magnitude_latex(
                 rr_table, rr_ordered_datasets, caption=rr_caption, table_label="tab:dominance_magnitude_rulesrepair")
             rr_tex.write_text(rr_latex + chr(10))
+            backslash = chr(92)
+            rr_all_caption = (
+                "Gaps in accuracy ($" + backslash + "Delta_{fit}$), simplicity ($" + backslash + "Delta_{simp}$), "
+                "and similarity ($" + backslash + "Delta_{simi}$) for " + backslash + "textsc{Mine} solutions "
+                "dominated by " + backslash + "textsc{RulesRepair}, pooling all mining algorithms (Table " + backslash +
+                "ref{tab:dominance_frequency_rulesrepair}). -- indicates no trial in which RulesRepair dominated Mine."
+            )
+            rr_all_latex = build_dominance_magnitude_latex_all_only(
+                rr_table, rr_ordered_datasets, caption=rr_all_caption,
+                table_label="tab:dominance_magnitude_rulesrepair_all")
+            rr_all_tex = rr_tex.with_name(rr_tex.stem + "_all" + rr_tex.suffix)
+            rr_all_tex.write_text(rr_all_latex + chr(10))
+            print(f"Saved RulesRepair-dominates-Mine All-only table to {rr_all_tex}")
             print(f"Saved RulesRepair-dominates-Mine gap tables to {rr_csv} and {rr_tex}")
             print("\ngenerated latex table (RulesRepair dominates Mine)\n")
             print(rr_latex)

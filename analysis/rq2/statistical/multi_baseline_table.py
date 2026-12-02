@@ -84,6 +84,10 @@ def main_multi_baseline_table(argv=None):
     parser.add_argument(
         "--combine", action="store_true"
     )
+    parser.add_argument(
+        "--baselines", default=None,
+        help="Comma-separated subset of baselines to compute (CART,J48,REPTree,All). Default: all four."
+    )
     args = parser.parse_args(argv)
 
     if args.combine:
@@ -124,10 +128,18 @@ def main_multi_baseline_table(argv=None):
         excluded_w_simps = [float(v.strip()) for v in args.exclude_w_simp_grid_values.split(",")]
         excl_tag = "_excl_w_simp" + "_".join(f"{v:g}" for v in excluded_w_simps)
 
-    baseline_names = ", ".join(b["label"] for b in DEFAULT_MULTI_BASELINES)
+    if args.baselines:
+        wanted = [b.strip().lower() for b in args.baselines.split(",")]
+        selected_baselines = [b for b in DEFAULT_MULTI_BASELINES if b["label"].lower() in wanted]
+        unknown = sorted(set(wanted) - {b["label"].lower() for b in selected_baselines})
+        if unknown:
+            parser.error(f"unknown baseline(s) {unknown}; expected a subset of {[b['label'] for b in DEFAULT_MULTI_BASELINES]}")
+    else:
+        selected_baselines = DEFAULT_MULTI_BASELINES
+    baseline_names = ", ".join(b["label"] for b in selected_baselines)
     print(f"Loaded {len(args.paths)} input CSV(s) for dataset={args.dataset}.")
     print(
-        f"Computing against {len(DEFAULT_MULTI_BASELINES)} baselines: {baseline_names}."
+        f"Computing against {len(selected_baselines)} baselines: {baseline_names}."
         + ("" if args.trial_level else "")
         + (f"" if excluded_w_simps else "")
     )
@@ -164,7 +176,7 @@ def main_multi_baseline_table(argv=None):
     df = build_fn(
         {args.dataset: input_paths}, by_mutation_type=args.by_mutation_type,
         max_depth=args.max_depth, nodes_min=args.nodes_min, tol=args.tol, alpha=args.alpha,
-        sd_zero_tol=args.sd_zero_tol, baselines=DEFAULT_MULTI_BASELINES,
+        sd_zero_tol=args.sd_zero_tol, baselines=selected_baselines,
     )
     csv_out = out_dir / f"{csv_basename}_{args.dataset}.csv"
     df.to_csv(csv_out, index=False)
